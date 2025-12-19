@@ -123,6 +123,39 @@ make_cases_ls <- function(data_tb,
                           })
   return(cases_ls)
 }
+make_composite_forecast <- function (forecasts_tb, check_1L_lgl = F, group_by_1L_chr = character(0), unweighted_chr = character(0),weights_dbl = numeric(0))
+{
+  if(!identical(unweighted_chr, character(0))){
+    unweighted_tb <- make_composite_forecast(forecasts_tb %>% dplyr::filter(Scenario %in% unweighted_chr),
+                                             group_by_1L_chr = group_by_1L_chr)
+    forecasts_tb <- forecasts_tb %>% dplyr::filter(!Scenario %in% unweighted_chr)
+  }
+  if(!identical(group_by_1L_chr, character(0))){
+    forecasts_tb <- forecasts_tb %>% dplyr::group_by(!!rlang::sym(group_by_1L_chr))
+  }
+
+  if(!identical(weights_dbl, numeric(0))){
+    forecasts_tb <- forecasts_tb %>% dplyr::filter(.model %in% names(weights_dbl))
+    weights_dbl <- weights_dbl/sum(weights_dbl)
+    forecasts_tb <- forecasts_tb %>% dplyr::mutate(dplyr::across(dplyr::where(is.numeric), ~  .x %>% purrr::map2_dbl(.model,~{
+      weight_1L_dbl <- weights_dbl[.y] %>% as.vector()
+      weight_1L_dbl <- ifelse(is.na(weight_1L_dbl),0, weight_1L_dbl)
+      .x * (weight_1L_dbl)
+    })))
+
+    summary_fn <- sum
+  }else{
+    summary_fn <- mean
+  }
+  if(!check_1L_lgl){
+    forecasts_tb <- forecasts_tb %>% dplyr::summarise(dplyr::across(dplyr::where(is.numeric),
+                                                                    ~summary_fn(.x, na.rm = TRUE)))
+  }
+  if(!identical(unweighted_chr, character(0))){
+    forecasts_tb <- dplyr::bind_rows(unweighted_tb, forecasts_tb)
+  }
+  return(forecasts_tb)
+}
 make_cost_tb <- function (data_tsb, cost_1L_chr = "Cost",
                           frequency_1L_chr = c("daily", "weekly", "monthly", "quarterly", "yearly", "fiscal"), group_by_chr = character(0),
                           group_fn = sum, metrics_chr = make_metric_vars(), temporal_vars_chr = make_temporal_vars(),
@@ -213,55 +246,46 @@ make_episodes_vars <- function(active_var_1L_chr = "Active",
   }
   return(episodes_vars_xx)
 }
-make_erp_ds <- function(erp_raw_tb = get_raw_erp_data(region_chr = "AUS"),
-                        age_range_int = 1:115,
-                        age_bands_lup = NULL,
-                        age_tfmn_fn = as.integer,
-                        as_dyad_1L_lgl = TRUE,
-                        frequency_1L_chr = "quarterly",
-                        measure_1L_chr = "count",
-                        select_chr = c("time_period", "age", "sex", "obs_value"),
-                        sex_chr = c("Female", "Male", "Total"),
-                        summarise_1L_lgl = FALSE,
-                        var_ctg_chr = c("Temporal", "Key", "Key", "Metric")){
-  measure_1L_int <- switch(measure_1L_chr, "count" = 1, "change" = 2, "%change" = 3)
-  period_1L_chr <-  get_new_index(frequency_1L_chr)
+make_erp_ds <- function (erp_raw_tb = get_raw_erp_data(region_chr = "AUS"),
+                         age_range_int = 1:115, age_bands_lup = NULL, age_tfmn_fn = as.integer,
+                         as_dyad_1L_lgl = TRUE, frequency_1L_chr = "quarterly", measure_1L_chr = "count",
+                         select_chr = c("time_period", "age", "sex", "obs_value"),
+                         sex_chr = c("Female", "Male", "Total"), summarise_1L_lgl = FALSE,
+                         var_ctg_chr = c("Temporal", "Key", "Key", "Metric"))
+{
+  measure_1L_int <- switch(measure_1L_chr, count = 1, change = 2,
+                           `%change` = 3)
+  period_1L_chr <- get_new_index(frequency_1L_chr)
   temporal_fn <- get_temporal_fn(period_1L_chr)
-  value_1L_chr <- ifelse(measure_1L_int < 3, "Persons","Percentage")
-  # temporal_fns_ls <- make_temporal_fns(rename_1L_lgl = TRUE) %>% purrr::keep_at(periods_chr)
+  value_1L_chr <- ifelse(measure_1L_int < 3, "Persons", "Percentage")
   erp_tb <- erp_raw_tb %>%
+    haven::zap_labels() %>%
     dplyr::filter(measure == measure_1L_int) %>%
     dplyr::select(tidyselect::all_of(select_chr)) %>%
-    # -c(measure, region, freq, unit_measure, obs_status, obs_comment))
-    haven::zap_labels() %>%
     dplyr::mutate(sex = dplyr::case_when(sex == 1 ~ sex_chr[2],
-                                         sex == 2 ~ sex_chr[1],
-                                         sex == 3 ~ sex_chr[3])) %>%
-    dplyr::mutate(age = age_tfmn_fn(age)) %>%
-    dplyr::arrange(time_period, age, sex) %>%
-    #dplyr::select(time_period, age, sex, dplyr::everything()) %>%
-    dplyr::rename(!!rlang::sym(period_1L_chr) := time_period,
-                  !!rlang::sym(value_1L_chr) := obs_value,
-                  Age = age,
-                  Sex = sex) %>%
-    dplyr::mutate(!!rlang::sym(period_1L_chr) := temporal_fn(Quarter)) %>%
-    dplyr::filter(Age %in% age_range_int)
-  if(!is.null(age_bands_lup)){
-    erp_tb <- erp_tb %>%
-      dplyr::mutate(Age = Age %>% purrr::map_chr(~{
-        age_1L_int <- .x
-        age_bands_lup$Name[which(age_bands_lup$Range %>% purrr::map_lgl(~age_1L_int %in% .x[1]:.x[2]))]
-      }))
+                                         sex == 2 ~ sex_chr[1], sex == 3 ~ sex_chr[3])) %>%
+    dplyr::mutate(age = age_tfmn_fn(age)) %>% dplyr::arrange(time_period,
+                                                             age, sex) %>% dplyr::rename(`:=`(!!rlang::sym(period_1L_chr),
+                                                                                              time_period), `:=`(!!rlang::sym(value_1L_chr), obs_value),
+                                                                                         Age = age, Sex = sex) %>% dplyr::mutate(`:=`(!!rlang::sym(period_1L_chr),
+                                                                                                                                      temporal_fn(Quarter))) %>% dplyr::filter(Age %in% age_range_int)
+  if (!is.null(age_bands_lup)) {
+    erp_tb <- erp_tb %>% dplyr::mutate(Age = Age %>% purrr::map_chr(~{
+      age_1L_int <- .x
+      age_bands_lup$Name[which(age_bands_lup$Range %>%
+                                 purrr::map_lgl(~age_1L_int %in% .x[1]:.x[2]))]
+    }))
   }
-  if(summarise_1L_lgl){
-    erp_tb <- erp_tb %>%
-      dplyr::group_by(dplyr::across(setdiff(names(erp_tb), value_1L_chr))) %>%
-      dplyr::summarise(!!rlang::sym(value_1L_chr) := sum(!!rlang::sym(value_1L_chr))) %>%
-      dplyr::ungroup()
+  if (summarise_1L_lgl) {
+    erp_tb <- erp_tb %>% dplyr::group_by(dplyr::across(setdiff(names(erp_tb),
+                                                               value_1L_chr))) %>% dplyr::summarise(`:=`(!!rlang::sym(value_1L_chr),
+                                                                                                         sum(!!rlang::sym(value_1L_chr)))) %>% dplyr::ungroup()
   }
-  if(as_dyad_1L_lgl){
-    erp_xx <- ready4use::Ready4useDyad(ds_tb = erp_tb) %>% ready4use::add_dictionary(var_ctg_chr = var_ctg_chr)
-  } else{
+  if (as_dyad_1L_lgl) {
+    erp_xx <- ready4use::Ready4useDyad(ds_tb = erp_tb) %>%
+      ready4use::add_dictionary(var_ctg_chr = var_ctg_chr)
+  }
+  else {
     erp_xx <- erp_tb
   }
   return(erp_xx)
@@ -270,18 +294,47 @@ make_forecast_cost_tb <- function (fabels_ls, unit_cost_1L_dbl, fixed_cost_1L_db
                                    what_1L_chr = "Appointments")
 {
   forecast_mean_tb <- make_forecasts_tb(fabels_ls, tfmn_args_ls = list(y = unit_cost_1L_dbl),
-                                        tfmn_fn = `*`, tfmn_pattern_1L_chr = "Cost_{.col}", type_1L_chr = "both")
+                                        tfmn_fn = `*`, tfmn_pattern_1L_chr = "Cost_{.col}", type_1L_chr = "both", what_1L_chr = what_1L_chr)
   forecast_cost_tb <- forecast_mean_tb %>% dplyr::mutate(dplyr::across(dplyr::starts_with("Cost"),
                                                                        ~.x + fixed_cost_1L_dbl, .names = "Total{.col}"))
   forecast_cost_tb <- forecast_cost_tb %>% tidyr::pivot_longer(cols = names(forecast_cost_tb),
-                                                               names_to = "Parameter") %>%
-    dplyr::mutate(Statistic = Parameter %>%
-                    stringr::str_remove("TotalCost_") %>% stringr::str_remove("Cost_") %>%
-                    stringr::str_replace_all("_", " ") %>% stringr::str_replace_all(".mean",
-                                                                                    "Mean")) %>% dplyr::mutate(Parameter = dplyr::case_when(startsWith(Parameter, "Cost") ~ paste0(what_1L_chr, " Cost"),
-                                                                                                                                            startsWith(Parameter, "Total") ~ "Total Cost", T ~ what_1L_chr)) %>%
-    tidyr::pivot_wider(names_from = "Statistic", values_from = "value")
+                                                               names_to = "Parameter") %>% dplyr::mutate(Statistic = Parameter %>%
+                                                                                                           stringr::str_remove("TotalCost_") %>% stringr::str_remove("Cost_") %>%
+                                                                                                           stringr::str_replace_all("_", " ") %>% stringr::str_replace_all(".mean",
+                                                                                                                                                                           "Mean")) %>% dplyr::mutate(Parameter = dplyr::case_when(startsWith(Parameter,
+                                                                                                                                                                                                                                              "Cost") ~ paste0(what_1L_chr, " Cost"), startsWith(Parameter,
+                                                                                                                                                                                                                                                                                                 "Total") ~ "Total Cost", T ~ what_1L_chr)) %>% tidyr::pivot_wider(names_from = "Statistic",
+                                                                                                                                                                                                                                                                                                                                                                   values_from = "value")
   return(forecast_cost_tb)
+}
+make_forecast_growth <- function (forecasts_tb, add_to_reference_1L_chr = character(0),
+                                  group_by_1L_chr = character(0), pooled_mdl_1L_chr = "Pooled",
+                                  reference_1L_chr = character(0), reference_1L_dbl = numeric(0),
+                                  tfmn_fn = scales::percent)
+{
+  if(!identical(add_to_reference_1L_chr, character(0))){
+    forecasts_tb <- forecasts_tb %>% dplyr::mutate(.model = dplyr::case_when(Scenario==reference_1L_chr ~ paste0(add_to_reference_1L_chr, .model),
+                                                                             T ~ .model))
+  }
+  if(!identical(group_by_1L_chr, character(0))){
+    forecasts_tb <- forecasts_tb %>% dplyr::group_by(!!rlang::sym(group_by_1L_chr))
+  }
+  if (!identical(reference_1L_chr, character(0))) {
+    # reference_1L_int <- which(forecasts_tb$Scenario == reference_1L_chr)
+    reference_tb <- forecasts_tb %>% dplyr::filter(Scenario==reference_1L_chr)
+    if(nrow(reference_tb)>1 & identical(group_by_1L_chr, character(0))){
+      reference_tb <- make_composite_forecast(reference_tb) %>% dplyr::mutate(.model = pooled_mdl_1L_chr)
+      forecasts_tb <- dplyr::bind_rows(reference_tb, forecasts_tb %>% dplyr::filter(Scenario!=reference_1L_chr))
+    }
+    forecasts_tb <- forecasts_tb %>% dplyr::mutate(Reference = which(Scenario==reference_1L_chr))
+    forecasts_tb <- forecasts_tb %>% dplyr::mutate(dplyr::across(dplyr::where(is.numeric),  ~tfmn_fn((.x - dplyr::nth(.x, dplyr::first(Reference)))/dplyr::nth(.x, dplyr::first(Reference))))) %>%
+      dplyr::filter(Scenario != dplyr::first(Reference)) %>%
+      dplyr::select(-Reference)
+  }  else {
+    forecasts_tb <- forecasts_tb %>% dplyr::mutate(dplyr::across(dplyr::where(is.numeric),
+                                                                 ~tfmn_fn((.x - reference_1L_dbl)/reference_1L_dbl)))
+  }
+  return(forecasts_tb)
 }
 make_forecasts_tb <- function(fabels_ls,
                               group_by_1L_chr = character(0),
@@ -739,6 +792,160 @@ make_sampling_lup <- function(shares_dbl,
     dplyr::select(!!rlang::sym(uid_var_nm_1L_chr), dplyr::everything())
   return(sampling_lup)
 }
+make_scaled_forecasts <- function (forecasts_tb, predictors_tb, after_1L_chr = character(0), base_1L_dbl = numeric(0),
+                                   before_1L_chr = character(0), bind_1L_lgl = TRUE, positive_1L_lgl = FALSE,
+                                   prefix_1L_chr = "scenario_", reference_1L_chr = character(0), reference_1L_dbl = numeric(0),
+                                   scale_fn = function(x) x * 1, scaled_fn_ls = NULL, tfmn_1_fn = identity,
+                                   tfmn_2_fn = identity)
+{
+  original_tb <- forecasts_tb
+  if (is.null(scaled_fn_ls)) {
+    if(!identical(reference_1L_chr, character(0))){
+      first_tb <- forecasts_tb %>% dplyr::filter(Scenario == reference_1L_chr)
+    }else{
+      first_tb <- forecasts_tb %>% dplyr::slice(1) %>% dplyr::mutate(Scenario = "Unscaled empirical", dplyr::across(dplyr::where(is.numeric), ~ base_1L_dbl))
+    }
+    forecasts_tb <- dplyr::bind_rows(first_tb,
+                                     make_forecast_growth(predictors_tb,
+                                                          reference_1L_chr = reference_1L_chr, reference_1L_dbl = reference_1L_dbl, tfmn_fn = scale_fn) %>%
+                                       update_scenario_names(after_1L_chr = after_1L_chr,
+                                                             before_1L_chr = before_1L_chr, prefix_1L_chr = prefix_1L_chr,
+                                                             reference_1L_chr = reference_1L_chr, tfmn_1_fn = tfmn_1_fn,
+                                                             tfmn_2_fn = tfmn_2_fn))
+    reference_1L_int <- which(forecasts_tb$Scenario == ifelse(!identical(reference_1L_chr, character(0)), reference_1L_chr, "Unscaled empirical"))
+    forecasts_tb <- forecasts_tb %>% dplyr::mutate(dplyr::across(dplyr::where(is.numeric),
+                                                                 ~dplyr::case_when(dplyr::row_number() != reference_1L_int ~
+                                                                                     dplyr::nth(.x, reference_1L_int) + .x * dplyr::nth(.x,
+                                                                                                                                        reference_1L_int), T ~ .x)))
+    if (positive_1L_lgl) {
+      forecasts_tb <- forecasts_tb %>% dplyr::mutate(dplyr::across(dplyr::where(is.numeric),
+                                                                   ~.x %>% purrr::map_dbl(~max(.x, 0))))
+    }
+  }  else {
+    forecasts_tb <- 1:length(scaled_fn_ls) %>% purrr::reduce(.init = forecasts_tb,
+                                                             ~make_scaled_forecasts(forecasts_tb = .x, predictors_tb = predictors_tb,
+                                                                                    after_1L_chr = paste0(", ", names(scaled_fn_ls)[.y]),
+                                                                                    base_1L_dbl = base_1L_dbl,
+                                                                                    before_1L_chr = before_1L_chr, bind_1L_lgl = TRUE,
+                                                                                    positive_1L_lgl = positive_1L_lgl, prefix_1L_chr = prefix_1L_chr,
+                                                                                    reference_1L_chr = reference_1L_chr, reference_1L_dbl = reference_1L_dbl,
+                                                                                    scale_fn = scaled_fn_ls[[.y]],
+                                                                                    scaled_fn_ls = NULL, tfmn_1_fn = tfmn_1_fn, tfmn_2_fn = tfmn_2_fn) %>%
+                                                               dplyr::distinct())
+  }
+  if (bind_1L_lgl) {
+    if(!identical(reference_1L_chr, character(0))){
+      forecasts_tb <- forecasts_tb %>%
+        dplyr::filter(Scenario != reference_1L_chr)
+    }
+    forecasts_tb <- dplyr::bind_rows(original_tb,
+                                     forecasts_tb) %>%
+      dplyr::distinct()
+  }
+  return(forecasts_tb)
+}
+make_scenario_forecast_costs <- function(scenario_forecasts_ls,
+                                         unit_costs_tb,
+                                         what_1L_chr,
+                                         fixed_cost_1L_dbl = 0,
+                                         positive_1L_lgl = FALSE,
+                                         predictors_chr = character(0),
+                                         type_1L_chr = c("Variable", "Fixed")){
+  type_1L_chr <- match.arg(type_1L_chr)
+  forecast_costs_tb <- names(scenario_forecasts_ls) %>% purrr::map_dfr(~{
+    name_1L_chr <- .x
+    unique(unit_costs_tb$Scenario) %>%
+      purrr::map_dfr(~{
+        costs_tb <- make_forecast_cost_tb(scenario_forecasts_ls %>% purrr::pluck(name_1L_chr) %>% purrr::pluck("fabels_ls"),
+                                          fixed_cost_1L_dbl = fixed_cost_1L_dbl,
+                                          unit_cost_1L_dbl = ready4::get_from_lup_obj(unit_costs_tb %>% dplyr::filter(Scenario==.x),
+                                                                                      match_value_xx = type_1L_chr,
+                                                                                      match_var_nm_1L_chr = "Type",
+                                                                                      target_var_nm_1L_chr = "UnitCost"),
+                                          what_1L_chr = what_1L_chr) %>%
+          dplyr::select(-tidyselect::any_of(c(predictors_chr,"0")))
+        if(fixed_cost_1L_dbl==0){
+          costs_tb <- costs_tb  %>% dplyr::filter(Parameter != "Total Cost")
+        }
+        costs_tb %>%
+          dplyr::mutate(Scenario = paste0(.x,"_",name_1L_chr)) %>%
+          dplyr::select(Scenario, dplyr::everything())
+      }
+
+      )
+  }) %>%
+    dplyr::arrange(Scenario, Parameter)
+  if(positive_1L_lgl){
+    forecast_costs_tb <- forecast_costs_tb %>%
+      dplyr::mutate(dplyr::across(dplyr::where(is.numeric), ~ .x %>% purrr::map_dbl(~max(.x,0))))
+  }
+  return(forecast_costs_tb)
+}
+make_scenario_forecasts <- function (scenario_forecasts_ls, what_1L_chr, bind_to_tb = NULL,
+                                     bound_models_chr = character(0),
+                                     date_end_dtm = NULL, date_start_dtm = NULL, date_var_1L_chr = "Day",
+                                     group_by_1L_chr = character(0), group_fn = sum, positive_1L_lgl = FALSE,
+                                     summarise_1L_lgl = FALSE, summary_fn = mean, summary_2_fn = sum,
+                                     tfmn_args_ls = NULL, tfmn_fn = NULL, tfmn_pattern_1L_chr = "Transformed_{.col}",
+                                     type_1L_chr = c("default", "grouped", "summary", "both"),
+                                     predictors_chr = character(0))
+{
+  forecasts_tb <- names(scenario_forecasts_ls) %>% purrr::map_dfr(~{
+    name_1L_chr <- .x
+    make_forecasts_tb(scenario_forecasts_ls %>% purrr::pluck(name_1L_chr) %>%
+                        purrr::pluck("fabels_ls"), group_by_1L_chr = group_by_1L_chr,
+                      group_fn = group_fn, summary_fn = summary_fn, tfmn_args_ls = tfmn_args_ls,
+                      tfmn_fn = tfmn_fn, tfmn_pattern_1L_chr = tfmn_pattern_1L_chr,
+                      type_1L_chr = type_1L_chr, what_1L_chr = what_1L_chr) %>%
+      dplyr::select(-tidyselect::any_of(c(predictors_chr,
+                                          "0"))) %>% dplyr::rename(Distribution = !!rlang::sym(what_1L_chr),
+                                                                   `:=`(!!rlang::sym(what_1L_chr), .mean)) %>% dplyr::mutate(Scenario = name_1L_chr) %>%
+      dplyr::relocate(Scenario, .after = .model)
+  })
+  if (summarise_1L_lgl) {
+    forecasts_tb <- forecasts_tb %>% dplyr::rename(.mean = what_1L_chr) %>%
+      dplyr::select(-c("Distribution"))
+    if ((!is.null(date_start_dtm) | !is.null(date_end_dtm)) &
+        !date_var_1L_chr %in% names(forecasts_tb)) {
+      forecasts_tb <- forecasts_tb %>% add_temporal_vars(temporal_vars_chr = date_var_1L_chr,
+                                                         date_var_1L_chr = c(intersect(make_temporal_vars(),
+                                                                                       names(forecasts_tb)), "Date")[1])
+    }
+    if (!is.null(date_start_dtm)) {
+      forecasts_tb <- forecasts_tb %>% dplyr::filter(!!rlang::sym(date_var_1L_chr) >=
+                                                       date_start_dtm)
+    }
+    if (!is.null(date_end_dtm)) {
+      forecasts_tb <- forecasts_tb %>% dplyr::filter(!!rlang::sym(date_var_1L_chr) <=
+                                                       date_end_dtm)
+    }
+    forecasts_tb <- forecasts_tb %>% dplyr::group_by(Scenario, .model)
+    if (positive_1L_lgl) {
+      forecasts_tb <- forecasts_tb %>% dplyr::mutate(dplyr::across(dplyr::where(is.numeric),
+                                                                   ~.x %>% purrr::map_dbl(~max(.x, 0))))
+    }
+    forecasts_tb <- forecasts_tb %>% dplyr::summarise(dplyr::across(dplyr::where(is.numeric),
+                                                                    ~summary_2_fn(.x)))
+  }
+  if (length(unique(forecasts_tb$.model)) == 1) {
+    forecasts_tb <- forecasts_tb %>% dplyr::select(-c(.model))
+  }
+  if (length(unique(forecasts_tb$Scenario)) == 1) {
+    forecasts_tb <- forecasts_tb %>% dplyr::select(-c(Scenario))
+  }
+  forecasts_tb <- forecasts_tb %>% dplyr::relocate(`95%_lower`,
+                                                   .before = `80%_lower`)
+  if (!is.null(bind_to_tb)) {
+    if(!identical(bound_models_chr, character(0))){
+      bind_to_tb <- bind_to_tb %>% dplyr::mutate(.model = bound_models_chr)
+    }
+    forecasts_tb <- dplyr::bind_rows(bind_to_tb, forecasts_tb)
+  }
+  if (length(unique(forecasts_tb$.model)) > 1) {
+    forecasts_tb <-  forecasts_tb %>% dplyr::select(.model, dplyr::everything())
+  }
+  return(forecasts_tb)
+}
 make_scenarios_tb <- function(base_case_tb,
                               data_tb,
                               scenarios_xx,
@@ -1061,120 +1268,168 @@ make_training_ds <- function(data_tsb,
   return(training_tsb)
 }
 make_ts_models <- function (data_xx, approximation_xx = NULL, collapse_1L_lgl = T,
-                            cumulatives_chr = character(0), fill_gaps_1L_lgl = FALSE,
+                            cumulatives_chr = character(0), fill_gaps_1L_lgl = FALSE, force_min_ls = NULL,
                             frequency_1L_chr = c("daily", "weekly", "monthly", "quarterly",
-                                                 "yearly"), index_1L_chr = character(0), join_to_args_ls = make_tfmn_args_ls(), key_vars_chr = character(0),
-                            key_totals_ls = NULL, metrics_chr = make_metric_vars(), models_chr = c("Mean",
-                                                                                                   "Naïve", "Seasonal naïve", "Drift", "Trend", "LMTS",
-                                                                                                   "ETS", "ARIMA", "NNTEAR", "Prophet", "Reg_ARIMA", "Reg_Prophet","Reg_TSLM"),
-                            model_type_1L_chr = "multiplicative", order_1L_int = 2, period_1L_int = 12, predictors_chr = character(0), prefix_1L_chr = "Cumulative",
-                            stepwise_1L_lgl = TRUE, terms_1L_chr = character(0), terms_ls = NULL, test_1L_int = integer(0),
-                            type_1L_chr = c("totals", "key"), what_1L_chr = character(0)) {
+                                                 "yearly"), index_1L_chr = character(0),
+                            growth_args_1L_chr = character(0),
+                            join_to_args_ls = make_tfmn_args_ls(),
+                            key_vars_chr = character(0), key_totals_ls = NULL, metrics_chr = make_metric_vars(),
+                            models_chr = c("Mean", "Naïve", "Seasonal naïve", "Drift",
+                                           "Trend", "LMTS", "ETS", "ARIMA", "NENTAR", "Prophet",
+                                           "Reg_ARIMA", "Reg_NNETAR", "Reg_Prophet", "Reg_Trend","Reg_TSLM"), model_type_1L_chr = "multiplicative",
+                            order_1L_int = 2,
+                            period_1L_int = integer(0),
+                            predictors_chr = character(0),
+                            prefix_1L_chr = "Cumulative", stepwise_1L_lgl = TRUE, terms_1L_chr = character(0),
+                            terms_ls = NULL, test_1L_int = integer(0), tfmns_chr = "identity",
+                            type_1L_chr = c("totals", "key"), what_1L_chr = character(0))
+{
   frequency_1L_chr <- match.arg(frequency_1L_chr)
   type_1L_chr <- match.arg(type_1L_chr)
-  if(is.null(terms_ls)){
-    args_ls <- list(fill_gaps_1L_lgl = fill_gaps_1L_lgl, frequency_1L_chr = frequency_1L_chr,
-                    key_totals_ls = key_totals_ls, key_vars_chr = key_vars_chr,
-                    metrics_chr = metrics_chr, type_1L_chr = type_1L_chr,
-                    what_1L_chr = what_1L_chr)
+  if (is.null(terms_ls)) {
+    args_ls <- list(fill_gaps_1L_lgl = fill_gaps_1L_lgl,
+                    frequency_1L_chr = frequency_1L_chr, key_totals_ls = key_totals_ls,
+                    key_vars_chr = key_vars_chr, metrics_chr = metrics_chr,
+                    type_1L_chr = type_1L_chr, what_1L_chr = what_1L_chr)
     predictor_args_ls <- cumulatives_args_ls <- make_tfmn_args_ls()
-    if(!identical(predictors_chr, character(0))){
+    if (!identical(predictors_chr, character(0))) {
       predictor_args_ls <- args_ls
       predictor_args_ls$metrics_chr <- predictors_chr
     }
-    if(!identical(cumulatives_chr, character(0))){
+    if (!identical(cumulatives_chr, character(0))) {
       cumulatives_args_ls <- args_ls
       cumulatives_args_ls$type_1L_chr <- "cumulative"
       cumulatives_args_ls$metrics_chr <- cumulatives_chr
       cumulatives_args_ls$prefix_1L_chr <- "Cumulative"
     }
-    if(!identical(join_to_args_ls, make_tfmn_args_ls())){
+    if (!identical(join_to_args_ls, make_tfmn_args_ls())) {
       join_to_args_ls$frequency_1L_chr <- frequency_1L_chr
-      if(identical(join_to_args_ls$fill_gaps_1L_lgl, logical(0))){
+      if (identical(join_to_args_ls$fill_gaps_1L_lgl, logical(0))) {
         join_to_args_ls$fill_gaps_1L_lgl <- fill_gaps_1L_lgl
       }
-      if(identical(join_to_args_ls$metrics_chr, character(0))){
-        join_to_args_ls$metrics_chr <- setdiff(names(join_to_args_ls$join_to_xx, get_new_index(frequency_1L_chr)))
+      if (identical(join_to_args_ls$metrics_chr, character(0))) {
+        join_to_args_ls$metrics_chr <- setdiff(names(join_to_args_ls$join_to_xx,
+                                                     get_new_index(frequency_1L_chr)))
       }
     }
-    # data_tsb <- rlang::exec(get_tsibble, data_xx = data_xx, !!!args_ls)
-    # if(!is.null(predictor_args_ls)){
-    #   predictors_tsb <- rlang::exec(get_tsibble, data_xx = data_xx, !!!predictor_args_ls)
-    #   data_tsb <- dplyr::left_join(data_tsb, predictors_tsb)
-    # }
-    # if(!is.null(cumulatives_args_ls)){
-    #   cumulatives_tsb <- rlang::exec(get_tsibble, data_xx = data_xx, !!!cumulatives_args_ls)
-    #   data_tsb <- dplyr::left_join(data_tsb, cumulatives_tsb)
-    # }
     if (identical(terms_1L_chr, character(0))) {
-      models_chr <- setdiff(models_chr, c("Reg_TSLM", "Reg_Prophet", "Reg_ARIMA"))
+      models_chr <- setdiff(models_chr, c("Reg_TSLM", "Reg_Prophet",
+                                          "Reg_ARIMA"))
     }
-    ts_models_ls <- make_ts_models_ls(mabels_ls = list(), args_ls = args_ls, cumulatives_args_ls = cumulatives_args_ls, join_to_args_ls = join_to_args_ls,
-                                      predictor_args_ls = predictor_args_ls, models_chr = models_chr, test_1L_int = test_1L_int)
-    data_tsb <- transform_to_mdl_input(data_xx, ts_models_ls = ts_models_ls)
+    ts_models_ls <- make_ts_models_ls(mabels_ls = list(),
+                                      args_ls = args_ls, cumulatives_args_ls = cumulatives_args_ls,
+                                      join_to_args_ls = join_to_args_ls, predictor_args_ls = predictor_args_ls,
+                                      models_chr = models_chr, test_1L_int = test_1L_int)
+    data_tsb <- transform_to_mdl_input(data_xx, ts_models_ls = ts_models_ls, force_min_ls = force_min_ls)
     if (identical(index_1L_chr, character(0))) {
       index_1L_chr <- get_new_index(frequency_1L_chr)
     }
     training_tsb <- make_training_ds(data_tsb, index_1L_chr = index_1L_chr,
                                      test_1L_int = test_1L_int)
-
-    mabels_ls <- metrics_chr %>% purrr::map(~{
-      mdl_1L_chr <- paste0(.x, " ~ ", terms_1L_chr)
+    if(length(tfmns_chr)==1 & length(metrics_chr)>1){
+      tfmns_chr <- rep(tfmns_chr, length(metrics_chr))
+    }
+    mabels_ls <- metrics_chr %>% purrr::map2(tfmns_chr,~{
+      tfmn_1L_chr <- .y
+      tfmn_start_1L_chr <- ifelse(tfmn_1L_chr=="identity","", paste0(tfmn_1L_chr,"("))
+      tfmn_end_1L_chr <- ifelse(tfmn_1L_chr=="identity","",")")
+      close_1L_chr <- paste0(ifelse(is.null(approximation_xx),"", "approximation = approximation_xx"))
+      close_1L_chr <- paste0(close_1L_chr, ifelse(stepwise_1L_lgl, "", paste0(ifelse(close_1L_chr=="","",","),"stepwise = stepwise_1L_lgl")))
+      close_1L_chr <- paste0(ifelse(close_1L_chr=="","",","), close_1L_chr, ")")
+      tfmn_fn <- eval(parse(text=tfmn_1L_chr))
       model_args_ls <- list()
-      model_args_ls <- list(Mean = fable::MEAN(!!rlang::sym(.x)),
-                            Naïve = fable::NAIVE(!!rlang::sym(.x)), `Seasonal naïve` = fable::SNAIVE(!!rlang::sym(.x)),
-                            Drift = fable::NAIVE(!!rlang::sym(.x) ~ drift()),
-                            Trend = fable::TSLM(!!rlang::sym(.x) ~ trend()),
-                            LMTS = fable::TSLM(!!rlang::sym(.x) ~ trend() + season()),
-                            ETS = fable::ETS(!!rlang::sym(.x)), ARIMA = fable::ARIMA(!!rlang::sym(.x),
-                                                                                     approximation = approximation_xx, stepwise = stepwise_1L_lgl),
-                            NNTEAR = fable::NNETAR(!!rlang::sym(.x)),
+      model_args_ls <- list(Mean = eval(parse(text=paste0("fable::MEAN(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, ")"))),#fable::MEAN(!!rlang::sym(.x) %>% tfmn_fn()),
+                            Naïve = eval(parse(text=paste0("fable::NAIVE(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, ")"))),#fable::NAIVE(!!rlang::sym(.x) %>% tfmn_fn()),
+                            `Seasonal naïve` = eval(parse(text=paste0("fable::SNAIVE(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, ")"))),#fable::SNAIVE(!!rlang::sym(.x) %>% tfmn_fn()),
+                            Drift = eval(parse(text=paste0("fable::NAIVE(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, " ~ drift())"))),#fable::NAIVE(!!rlang::sym(.x) %>% tfmn_fn() ~ drift()),
+                            Trend = eval(parse(text=paste0("fable::TSLM(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, " ~ trend())"))),#fable::TSLM(!!rlang::sym(.x) %>% tfmn_fn() ~ trend()),
+                            LMTS = eval(parse(text=paste0("fable::TSLM(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, " ~ trend() + season())"))),#fable::TSLM(!!rlang::sym(.x) %>% tfmn_fn() ~ trend() + season()),
+                            ETS = eval(parse(text=paste0("fable::ETS(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, ")"))),#fable::ETS(!!rlang::sym(.x) %>% tfmn_fn()),
+                            ARIMA = eval(parse(text=paste0("fable::ARIMA(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, close_1L_chr)))
+                            # fable::ARIMA
+                            #                    (!!rlang::sym(.x))
+                            #                    ,
+                            #                    approximation = approximation_xx,
+                            #                    stepwise = stepwise_1L_lgl)
+                            ,
+                            NNETAR = eval(parse(text=paste0("fable::NNETAR(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, ")"))),#fable::NNETAR(!!rlang::sym(.x) %>% tfmn_fn()),
+                            NNTEAR = eval(parse(text=paste0("fable::NNETAR(",tfmn_start_1L_chr,.x,tfmn_end_1L_chr, ")"))),#fable::NNETAR(!!rlang::sym(.x) %>% tfmn_fn()),
                             Prophet = eval(parse(text = paste0("fable.prophet::prophet(",
-                                                               .x, "~season(period=", period_1L_int, ", type='",
-                                                               model_type_1L_chr, "', order=", order_1L_int,
-                                                               "))"))))
+                                                               tfmn_start_1L_chr,
+                                                               .x,
+                                                               tfmn_end_1L_chr,
+                                                               "~",
+                                                               ifelse(!identical(growth_args_1L_chr, character(0)),
+                                                                      paste0("growth(", growth_args_1L_chr,")", ifelse(!identical(period_1L_int, integer(0))," + ", "")),
+                                                                      ifelse(!"Prophet" %in% models_chr, paste0("growth('linear')", ifelse(!identical(period_1L_int, integer(0))," + ", "")),"")),
+                                                               ifelse(!identical(period_1L_int, integer(0)),
+                                                                      paste0( "season(period=", ifelse(is.character(period_1L_int),"'",""), period_1L_int,ifelse(is.character(period_1L_int), "'",""),
+                                                                              ", type='", model_type_1L_chr,
+                                                                              "', order=", order_1L_int,")"),
+                                                                      ""),
+                                                               ")"))))
       if (!identical(terms_1L_chr, character(0))) {
-        model_args_ls <- append(model_args_ls, list(Reg_ARIMA = eval(parse(text = paste0("fable::ARIMA(",
-                                                                                         mdl_1L_chr, ", approximation = approximation_xx, stepwise = stepwise_1L_lgl)"))),
-                                                    Reg_TSLM = eval(parse(text = paste0("fable::TSLM(",
-                                                                                        mdl_1L_chr, ")"))),
+        mdl_1L_chr <- paste0(tfmn_start_1L_chr,  .x, tfmn_end_1L_chr, " ~ ", terms_1L_chr)
+        model_args_ls <- append(model_args_ls, list(Reg_ARIMA = eval(parse(text = paste0("fable::ARIMA(", mdl_1L_chr, close_1L_chr))),
+                                                    Reg_NNETAR = eval(parse(text = paste0("fable::NNETAR(",   mdl_1L_chr, ")"))),
                                                     Reg_Prophet = eval(parse(text = paste0("fable.prophet::prophet(",
-                                                                                           mdl_1L_chr, " + season(period=", period_1L_int, ", type='",
-                                                                                           model_type_1L_chr, "', order=", order_1L_int,
-                                                                                           "))")))))
+                                                                                           mdl_1L_chr,
+                                                                                           " + ",
+                                                                                           ifelse(!identical(growth_args_1L_chr, character(0)),
+                                                                                                  paste0("growth(", growth_args_1L_chr,")", ifelse(!identical(period_1L_int, integer(0))," + ", "")),
+                                                                                                  ifelse(!"Reg_Prophet" %in% models_chr, paste0("growth('linear')", ifelse(!identical(period_1L_int, integer(0))," + ", "")),"")),
+                                                                                           ifelse(!identical(period_1L_int, integer(0)),
+                                                                                                  paste0( " season(period=", ifelse(is.character(period_1L_int),"'",""),period_1L_int,ifelse(is.character(period_1L_int),"'",""),
+                                                                                                          ", type='", model_type_1L_chr,
+                                                                                                          "', order=", order_1L_int,")"),
+                                                                                                  ""),
+                                                                                           ")"))),
+                                                    Reg_Trend = eval(parse(text = paste0("fable::TSLM(",   mdl_1L_chr, "+ trend())"))),
+                                                    Reg_TSLM = eval(parse(text = paste0("fable::TSLM(",   mdl_1L_chr, ")")))
+
+        ))
+        # model_args_ls$Reg_Prophet$data <- NULL
       }
       model_args_ls <- model_args_ls %>% purrr::keep_at(models_chr)
-      rlang::exec(fabletools::model, .data = training_tsb,
-                  !!!model_args_ls)
+      rlang::exec(fabletools::model, .data = training_tsb, !!!model_args_ls)
     }) %>% stats::setNames(metrics_chr)
     ts_models_ls$mabels_ls <- mabels_ls
     ts_models_xx <- ts_models_ls
-  }else{
-    ts_models_xx <- terms_ls %>% purrr::map(~make_ts_models(data_xx, approximation_xx = approximation_xx, cumulatives_chr = cumulatives_chr, fill_gaps_1L_lgl = fill_gaps_1L_lgl,
-                                                            frequency_1L_chr = frequency_1L_chr, index_1L_chr = index_1L_chr, join_to_args_ls = join_to_args_ls, key_vars_chr = key_vars_chr,
-                                                            key_totals_ls = key_totals_ls, metrics_chr = metrics_chr, models_chr = models_chr,
-                                                            model_type_1L_chr = model_type_1L_chr, order_1L_int = order_1L_int, period_1L_int = period_1L_int, predictors_chr = predictors_chr, prefix_1L_chr = prefix_1L_chr ,
-                                                            stepwise_1L_lgl = stepwise_1L_lgl, terms_1L_chr = .x, terms_ls = NULL, test_1L_int = test_1L_int,
-                                                            type_1L_chr = type_1L_chr, what_1L_chr = what_1L_chr)) %>% stats::setNames(names(terms_ls))
-    if(length(ts_models_xx) == 1){
+  }  else {
+    ts_models_xx <- terms_ls %>% purrr::map(~make_ts_models(data_xx,
+                                                            approximation_xx = approximation_xx, cumulatives_chr = cumulatives_chr,
+                                                            force_min_ls = force_min_ls,
+                                                            fill_gaps_1L_lgl = fill_gaps_1L_lgl, frequency_1L_chr = frequency_1L_chr,
+                                                            index_1L_chr = index_1L_chr, join_to_args_ls = join_to_args_ls,
+                                                            key_vars_chr = key_vars_chr, key_totals_ls = key_totals_ls,
+                                                            metrics_chr = metrics_chr, models_chr = models_chr,
+                                                            model_type_1L_chr = model_type_1L_chr, order_1L_int = order_1L_int,
+                                                            period_1L_int = period_1L_int, predictors_chr = predictors_chr,
+                                                            prefix_1L_chr = prefix_1L_chr, stepwise_1L_lgl = stepwise_1L_lgl,
+                                                            terms_1L_chr = .x, terms_ls = NULL, test_1L_int = test_1L_int,
+                                                            tfmns_chr  = tfmns_chr,
+                                                            type_1L_chr = type_1L_chr, what_1L_chr = what_1L_chr)) %>%
+      stats::setNames(names(terms_ls))
+    if (length(ts_models_xx) == 1) {
       ts_models_xx <- ts_models_xx %>% purrr::pluck(1)
-    }else{
-      if(collapse_1L_lgl){
+    }
+    else {
+      if (collapse_1L_lgl) {
         mabels_ls <- ts_models_xx %>% purrr::map2(names(ts_models_xx),
                                                   ~{
                                                     name_1L_chr <- .y
                                                     .x$mabels_ls %>% purrr::map(~{
                                                       mabel_tb <- .x
-                                                      names(mabel_tb) <- paste0(names(mabel_tb), paste0("_", name_1L_chr))
+                                                      names(mabel_tb) <- paste0(names(mabel_tb),
+                                                                                paste0("_", name_1L_chr))
                                                       mabel_tb
-                                                    })}
-        )
+                                                    })
+                                                  })
         vars_chr <- mabels_ls[[1]] %>% names()
-        mabels_ls <- vars_chr %>%
-          purrr::map(~ {
-            name_1L_chr <- .x
-            mabels_ls %>% purrr::map_dfc(~.x %>% purrr::pluck(name_1L_chr))
-          }) %>% stats::setNames(vars_chr)
+        mabels_ls <- vars_chr %>% purrr::map(~{
+          name_1L_chr <- .x
+          mabels_ls %>% purrr::map_dfc(~.x %>% purrr::pluck(name_1L_chr))
+        }) %>% stats::setNames(vars_chr)
         ts_models_xx <- ts_models_xx %>% purrr::pluck(1)
         ts_models_xx$mabels_ls <- mabels_ls
       }
