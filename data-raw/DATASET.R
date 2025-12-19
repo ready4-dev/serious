@@ -34,6 +34,7 @@ x <- ready4fun::make_pkg_desc_ls(pkg_title_1L_chr = "Develop, Test and Apply Tim
                                                                         "update_for_price_year")),##
   dev_pkgs_chr = c(#"cmdstanr",
     #"ready4",#"ready4fun",
+    "ggalt", # Currently not available on CRAN - remove when CRAN version available.
     "ready4use",
     "ready4show",
     "youthvars"
@@ -63,8 +64,8 @@ write_to_tidy_pkg(z$x_ready4fun_manifest,
 # readLines("_pkgdown.yml") %>%
 #   stringr::str_replace_all("  - text: Model", "  - text: Framework & Model") %>%
 #   writeLines(con = "_pkgdown.yml")
-usethis::use_dev_package("ready4show")
-usethis::use_dev_package("youthu")
+# usethis::use_dev_package("ready4show")
+# usethis::use_dev_package("youthu")
 write_citation_fl(z$x_ready4fun_manifest)
 # devtools::build_vignettes()
 paste0(".github/workflows/", c("pkgdown.yaml", "R-CMD-check.yaml")) %>%
