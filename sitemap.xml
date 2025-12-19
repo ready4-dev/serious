@@ -30,6 +30,7 @@
 <url><loc>https://ready4-dev.github.io/serious/reference/get_ds_from_web_zip.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/get_index_type.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/get_medicare_data.html</loc></url>
+<url><loc>https://ready4-dev.github.io/serious/reference/get_metric_for_range.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/get_model_predrs.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/get_new_index.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/get_performance.html</loc></url>
@@ -44,6 +45,7 @@
 <url><loc>https://ready4-dev.github.io/serious/reference/make_aggregates_summary.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_base_case_tb.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_cases_ls.html</loc></url>
+<url><loc>https://ready4-dev.github.io/serious/reference/make_composite_forecast.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_cost_tb.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_cumulatives.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_date_tfmn_fn.html</loc></url>
@@ -53,6 +55,7 @@
 <url><loc>https://ready4-dev.github.io/serious/reference/make_episodes_vars.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_erp_ds.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_forecast_cost_tb.html</loc></url>
+<url><loc>https://ready4-dev.github.io/serious/reference/make_forecast_growth.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_forecasts_tb.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_medicare_ds.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_metric_vars.html</loc></url>
@@ -65,6 +68,9 @@
 <url><loc>https://ready4-dev.github.io/serious/reference/make_roll_backs_ls.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_sampled_values.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_sampling_lup.html</loc></url>
+<url><loc>https://ready4-dev.github.io/serious/reference/make_scaled_forecasts.html</loc></url>
+<url><loc>https://ready4-dev.github.io/serious/reference/make_scenario_forecast_costs.html</loc></url>
+<url><loc>https://ready4-dev.github.io/serious/reference/make_scenario_forecasts.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_scenarios_tb.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_service_summary.html</loc></url>
 <url><loc>https://ready4-dev.github.io/serious/reference/make_start_end_ls.html</loc></url>
