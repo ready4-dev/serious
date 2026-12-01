@@ -1,11 +1,9 @@
 # serious
 
 ``` r
+
 library(serious)
 #> Loading required package: ready4
-#> Registered S3 method overwritten by 'tsibble':
-#>   method               from 
-#>   as_tibble.grouped_df dplyr
 #> Registered S3 methods overwritten by 'ggalt':
 #>   method                  from   
 #>   grobHeight.absoluteGrob ggplot2
